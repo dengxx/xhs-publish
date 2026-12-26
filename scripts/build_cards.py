@@ -4,6 +4,7 @@
 spec: {title, sub, footer, cards:[{kind:cover|img|text|end, img?, title?, lines?, caption?, sub?}]}
 """
 import argparse, json, pathlib, subprocess, time
+from PIL import Image
 
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 W, H = 1080, 1440
@@ -30,11 +31,12 @@ img{width:940px;display:block;margin:0 0 26px;}
 def card_html(c, idx, total, footer, img_dir):
     body = []
     kind = c.get("kind", "img")
+    img_w = fit_img_width(c, kind, img_dir)
     if kind == "cover":
         body.append('<div class="lines red">%s</div>' % "<br>".join(c.get("lines", [])))
         body.append('<div class="rule"></div>')
         if c.get("img"):
-            body.append('<img src="%s">' % (pathlib.Path(img_dir) / c["img"]).as_uri())
+            body.append('<img src="%s" style="width:%dpx">' % ((pathlib.Path(img_dir) / c["img"]).as_uri(), img_w))
         if c.get("sub"):
             body.append('<div class="sub">%s</div>' % c["sub"])
     elif kind == "text":
@@ -48,7 +50,7 @@ def card_html(c, idx, total, footer, img_dir):
     else:
         body.append('<div class="title">%s</div>' % c.get("title", ""))
         if c.get("img"):
-            body.append('<img src="%s">' % (pathlib.Path(img_dir) / c["img"]).as_uri())
+            body.append('<img src="%s" style="width:%dpx">' % ((pathlib.Path(img_dir) / c["img"]).as_uri(), img_w))
         if c.get("caption"):
             body.append('<div class="caption">%s</div>' % c["caption"])
         if c.get("sub"):
@@ -56,6 +58,43 @@ def card_html(c, idx, total, footer, img_dir):
     foot = '<div class="foot"><span>%s</span><span>%d/%d</span></div>' % (footer, idx, total - 1)
     return ("<!doctype html><html><head><meta charset='utf-8'><style>%s</style></head>"
             "<body><div class='wrap'>%s%s</div></body></html>") % (CSS, "".join(body), foot)
+
+
+def _wrap_lines(text, px):
+    import math
+    per = max(1, int(940 / px))
+    return max(1, math.ceil(len(text) / per))
+
+
+def fit_img_width(c, kind, img_dir):
+    """防裁切 auto-fit：内容总高(含 margin) ≤ H-100；超出等比缩图宽(下限 500)。
+    flex center 溢出会同时裁顶裁底（2026-12-25 封面事故根因）。"""
+    if not c.get("img"):
+        return 940
+    iw, ih = Image.open(pathlib.Path(img_dir) / c["img"]).size
+    h = 0.0
+    if kind == "cover":
+        h += sum(76 * 1.6 * _wrap_lines(t, 76) for t in c.get("lines", [])) + 26 + 36
+        if c.get("sub"):
+            h += 32 * 1.5 * _wrap_lines(c["sub"], 32)
+    elif kind in ("text", "end"):
+        h += 58 * 1.35 + 26
+        h += sum(54 * 1.6 * _wrap_lines(t, 54) for t in c.get("lines", [])) + 26
+        if c.get("sub"):
+            h += 32 * 1.5 * _wrap_lines(c["sub"], 32)
+    else:
+        if c.get("title"):
+            h += 58 * 1.35 * _wrap_lines(c["title"], 58) + 26
+        if c.get("caption"):
+            h += 42 * 1.5 * _wrap_lines(c["caption"], 42) + 14
+        if c.get("sub"):
+            h += 32 * 1.5 * _wrap_lines(c["sub"], 32)
+    img_h = 940.0 * ih / iw
+    avail = H - 100
+    if h + img_h + 26 > avail:
+        f = max(500.0 / 940.0, (avail - h - 26) / img_h)
+        return int(940 * f)
+    return 940
 
 
 def main():
